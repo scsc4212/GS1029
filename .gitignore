@@ -1,0 +1,15 @@
+# Unreal Engine
+Binaries/
+DerivedDataCache/
+Intermediate/
+Saved/
+.vs/
+*.sln
+*.sdf
+*.suo
+*.VC.db
+*.opendb
+
+# 编辑器本地配置
+*.ini.local
+*.uproject.local

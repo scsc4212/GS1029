@@ -1,0 +1,31 @@
+{
+	"FileVersion": 3,
+	"Version": 1,
+	"VersionName": "0.1.0",
+	"FriendlyName": "Calli3D",
+	"Description": "书法图片 -> 3D 浮雕字迹：自动提取笔画、分字、网格化",
+	"Category": "Rendering",
+	"CreatedBy": "",
+	"CanContainContent": true,
+	"Plugins": [
+		{
+			"Name": "ProceduralMeshComponent",
+			"Enabled": true
+		},
+		{
+			"Name": "GeometryProcessing",
+			"Enabled": true
+		},
+		{
+			"Name": "PICOOpenXR",
+			"Enabled": true
+		}
+	],
+	"Modules": [
+		{
+			"Name": "Calli3D",
+			"Type": "Runtime",
+			"LoadingPhase": "Default"
+		}
+	]
+}

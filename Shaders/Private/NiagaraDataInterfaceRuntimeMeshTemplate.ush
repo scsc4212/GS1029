@@ -1,0 +1,396 @@
+// 运行时网格（GLB 的 ProcMesh / DynamicMesh）采样接口的 GPU 实现
+// {ParameterName} 由 UNiagaraDataInterfaceRuntimeMesh::GetParameterDefinitionHLSL 替换为 DI 的 HLSL 符号
+
+int		{ParameterName}_NumVertices;
+int		{ParameterName}_NumTriangles;
+uint	{ParameterName}_HasColors;
+uint	{ParameterName}_HasUniformSampling;
+
+Buffer<uint>	{ParameterName}_IndexBuffer;
+Buffer<float>	{ParameterName}_PositionBuffer;
+Buffer<float>	{ParameterName}_NormalBuffer;
+Buffer<float>	{ParameterName}_TangentBuffer;
+Buffer<float2>	{ParameterName}_UVBuffer;
+Buffer<float4>	{ParameterName}_ColorBuffer;
+Buffer<uint>	{ParameterName}_TriangleSamplerBuffer;	// 每三角形 2 个 uint：[0] 概率位模式、[1] alias 索引
+
+float4x4	{ParameterName}_LocalToWorld;
+float4x4	{ParameterName}_LocalToWorldInverseTransposed;
+float3		{ParameterName}_MeshBoundsWSCenter;
+float3		{ParameterName}_MeshBoundsWSExtents;
+
+//////////////////////////////////////////////////////////////////////////
+// 基础查询
+
+void IsValid_{ParameterName}(out bool IsValid)
+{
+	IsValid = {ParameterName}_NumTriangles > 0 && {ParameterName}_NumVertices > 0;
+}
+
+void GetVertexCount_{ParameterName}(out int Count)
+{
+	Count = {ParameterName}_NumVertices;
+}
+
+void GetTriangleCount_{ParameterName}(out int Count)
+{
+	Count = {ParameterName}_NumTriangles;
+}
+
+void IsValidTriangle_{ParameterName}(int Triangle, out bool IsValid)
+{
+	IsValid = Triangle >= 0 && Triangle < {ParameterName}_NumTriangles;
+}
+
+void GetMeshBoundsWS_{ParameterName}(out float3 Center, out float3 Extents)
+{
+	Center = {ParameterName}_MeshBoundsWSCenter;
+	Extents = {ParameterName}_MeshBoundsWSExtents;
+}
+
+//////////////////////////////////////////////////////////////////////////
+// 取值工具
+
+float3 RuntimeMesh_Interp_{ParameterName}(float3 BaryCoord, float3 V0, float3 V1, float3 V2)
+{
+	return V0 * BaryCoord.x + V1 * BaryCoord.y + V2 * BaryCoord.z;
+}
+
+void GetTriangleIndices_{ParameterName}(int Triangle, out int Index0, out int Index1, out int Index2)
+{
+	[branch]
+	if ({ParameterName}_NumTriangles > 0)
+	{
+		Triangle = clamp(Triangle, 0, {ParameterName}_NumTriangles - 1);
+		Index0 = {ParameterName}_IndexBuffer[Triangle * 3 + 0];
+		Index1 = {ParameterName}_IndexBuffer[Triangle * 3 + 1];
+		Index2 = {ParameterName}_IndexBuffer[Triangle * 3 + 2];
+	}
+	else
+	{
+		Index0 = 0;
+		Index1 = 0;
+		Index2 = 0;
+	}
+}
+
+void GetVertexLocal_{ParameterName}(int Vertex, out float3 Position, out float3 Normal, out float3 Tangent)
+{
+	[branch]
+	if ({ParameterName}_NumVertices > 0)
+	{
+		Vertex = clamp(Vertex, 0, {ParameterName}_NumVertices - 1);
+		Position = float3(
+			{ParameterName}_PositionBuffer[Vertex * 3 + 0],
+			{ParameterName}_PositionBuffer[Vertex * 3 + 1],
+			{ParameterName}_PositionBuffer[Vertex * 3 + 2]);
+		Normal = normalize(float3(
+			{ParameterName}_NormalBuffer[Vertex * 3 + 0],
+			{ParameterName}_NormalBuffer[Vertex * 3 + 1],
+			{ParameterName}_NormalBuffer[Vertex * 3 + 2]));
+		Tangent = normalize(float3(
+			{ParameterName}_TangentBuffer[Vertex * 3 + 0],
+			{ParameterName}_TangentBuffer[Vertex * 3 + 1],
+			{ParameterName}_TangentBuffer[Vertex * 3 + 2]));
+	}
+	else
+	{
+		Position = float3(0, 0, 0);
+		Normal = float3(0, 0, 1);
+		Tangent = float3(1, 0, 0);
+	}
+}
+
+//////////////////////////////////////////////////////////////////////////
+// 三角形采样（局部空间 / 世界空间）
+
+void GetTriangle_{ParameterName}(int Triangle, float3 BaryCoord, out float3 Position, out float3 Velocity, out float3 Normal, out float3 Bitangent, out float3 Tangent)
+{
+	int Index0, Index1, Index2;
+	GetTriangleIndices_{ParameterName}(Triangle, Index0, Index1, Index2);
+
+	float3 Positions[3], Normals[3], Tangents[3];
+	GetVertexLocal_{ParameterName}(Index0, Positions[0], Normals[0], Tangents[0]);
+	GetVertexLocal_{ParameterName}(Index1, Positions[1], Normals[1], Tangents[1]);
+	GetVertexLocal_{ParameterName}(Index2, Positions[2], Normals[2], Tangents[2]);
+
+	Position = RuntimeMesh_Interp_{ParameterName}(BaryCoord, Positions[0], Positions[1], Positions[2]);
+	Normal = normalize(RuntimeMesh_Interp_{ParameterName}(BaryCoord, Normals[0], Normals[1], Normals[2]));
+	Tangent = normalize(RuntimeMesh_Interp_{ParameterName}(BaryCoord, Tangents[0], Tangents[1], Tangents[2]));
+	Bitangent = cross(Normal, Tangent);
+	Velocity = float3(0, 0, 0);
+}
+
+void GetTriangleWS_{ParameterName}(int Triangle, float3 BaryCoord, out float3 Position, out float3 Velocity, out float3 Normal, out float3 Bitangent, out float3 Tangent)
+{
+	float3 LocalPosition, LocalNormal, LocalTangent, LocalBitangent;
+	GetTriangle_{ParameterName}(Triangle, BaryCoord, LocalPosition, Velocity, LocalNormal, LocalBitangent, LocalTangent);
+
+	Position = mul(float4(LocalPosition, 1), {ParameterName}_LocalToWorld).xyz;
+	Normal = normalize(mul(float4(LocalNormal, 0), {ParameterName}_LocalToWorldInverseTransposed).xyz);
+	Tangent = normalize(mul(float4(LocalTangent, 0), {ParameterName}_LocalToWorldInverseTransposed).xyz);
+	Bitangent = normalize(mul(float4(LocalBitangent, 0), {ParameterName}_LocalToWorldInverseTransposed).xyz);
+	Velocity = float3(0, 0, 0);
+}
+
+void GetTriangleUV_{ParameterName}(int Triangle, float3 BaryCoord, int UVSet, out float2 UV)
+{
+	int Index0, Index1, Index2;
+	GetTriangleIndices_{ParameterName}(Triangle, Index0, Index1, Index2);
+
+	const float2 UV0 = {ParameterName}_UVBuffer[Index0];
+	const float2 UV1 = {ParameterName}_UVBuffer[Index1];
+	const float2 UV2 = {ParameterName}_UVBuffer[Index2];
+	UV = UV0 * BaryCoord.x + UV1 * BaryCoord.y + UV2 * BaryCoord.z;
+}
+
+void GetTriangleColor_{ParameterName}(int Triangle, float3 BaryCoord, out float4 Color)
+{
+	Color = float4(1, 1, 1, 1);
+	[branch]
+	if ({ParameterName}_HasColors != 0)
+	{
+		int Index0, Index1, Index2;
+		GetTriangleIndices_{ParameterName}(Triangle, Index0, Index1, Index2);
+
+		const float4 Color0 = {ParameterName}_ColorBuffer[Index0];
+		const float4 Color1 = {ParameterName}_ColorBuffer[Index1];
+		const float4 Color2 = {ParameterName}_ColorBuffer[Index2];
+		Color = Color0 * BaryCoord.x + Color1 * BaryCoord.y + Color2 * BaryCoord.z;
+	}
+}
+
+//////////////////////////////////////////////////////////////////////////
+// 三角面朝向四元数（X = 法线、Y = 切线、Z = 副切线，右手系 X × Y = Z）
+// 与引擎 Particles.MeshOrientation 约定一致：AlignSpriteToMeshOrientation 模块用默认值即可
+// （默认相对 Facing = (1,0,0) → 法线、相对 Alignment = (0,1,0) → 切线）
+
+void RuntimeMesh_ComputeAxes_{ParameterName}(float3 InNormal, float3 InTangent, out float3 OutX, out float3 OutY, out float3 OutZ)
+{
+	OutX = normalize(InNormal);
+	[branch]
+	if (dot(OutX, OutX) < 0.0001f)
+	{
+		OutX = float3(0, 0, 1);
+	}
+
+	float3 Tangent = InTangent - OutX * dot(InTangent, OutX);
+	if (dot(Tangent, Tangent) < 0.0001f)
+	{
+		Tangent = cross(OutX, float3(0, 0, 1));
+		[branch]
+		if (dot(Tangent, Tangent) < 0.0001f)
+		{
+			Tangent = cross(OutX, float3(0, 1, 0));
+		}
+	}
+	OutY = normalize(Tangent);
+	OutZ = cross(OutX, OutY);
+}
+
+float4 RuntimeMesh_QuatFromAxes_{ParameterName}(float3 AxisX, float3 AxisY, float3 AxisZ)
+{
+	// 标准矩阵→四元数：m[r][c]，列是基向量的像
+	const float M00 = AxisX.x, M01 = AxisY.x, M02 = AxisZ.x;
+	const float M10 = AxisX.y, M11 = AxisY.y, M12 = AxisZ.y;
+	const float M20 = AxisX.z, M21 = AxisY.z, M22 = AxisZ.z;
+
+	const float Trace = M00 + M11 + M22;
+	float4 Q;
+	if (Trace > 0.0f)
+	{
+		const float S = sqrt(Trace + 1.0f) * 2.0f;
+		Q = float4((M21 - M12) / S, (M02 - M20) / S, (M10 - M01) / S, 0.25f * S);
+	}
+	else if (M00 > M11 && M00 > M22)
+	{
+		const float S = sqrt(1.0f + M00 - M11 - M22) * 2.0f;
+		Q = float4(0.25f * S, (M01 + M10) / S, (M02 + M20) / S, (M21 - M12) / S);
+	}
+	else if (M11 > M22)
+	{
+		const float S = sqrt(1.0f + M11 - M00 - M22) * 2.0f;
+		Q = float4((M01 + M10) / S, 0.25f * S, (M12 + M21) / S, (M02 - M20) / S);
+	}
+	else
+	{
+		const float S = sqrt(1.0f + M22 - M00 - M11) * 2.0f;
+		Q = float4((M02 + M20) / S, (M12 + M21) / S, 0.25f * S, (M10 - M01) / S);
+	}
+	return Q;
+}
+
+void GetTriangleOrientation_{ParameterName}(int Triangle, float3 BaryCoord, out float4 Orientation)
+{
+	float3 Position, Velocity, Normal, Bitangent, Tangent;
+	GetTriangle_{ParameterName}(Triangle, BaryCoord, Position, Velocity, Normal, Bitangent, Tangent);
+
+	float3 AxisX, AxisY, AxisZ;
+	RuntimeMesh_ComputeAxes_{ParameterName}(Normal, Tangent, AxisX, AxisY, AxisZ);
+	Orientation = RuntimeMesh_QuatFromAxes_{ParameterName}(AxisX, AxisY, AxisZ);
+}
+
+void GetTriangleOrientationWS_{ParameterName}(int Triangle, float3 BaryCoord, out float4 Orientation)
+{
+	float3 Position, Velocity, Normal, Bitangent, Tangent;
+	GetTriangleWS_{ParameterName}(Triangle, BaryCoord, Position, Velocity, Normal, Bitangent, Tangent);
+
+	float3 AxisX, AxisY, AxisZ;
+	RuntimeMesh_ComputeAxes_{ParameterName}(Normal, Tangent, AxisX, AxisY, AxisZ);
+	Orientation = RuntimeMesh_QuatFromAxes_{ParameterName}(AxisX, AxisY, AxisZ);
+}
+
+//////////////////////////////////////////////////////////////////////////
+// 面积加权随机三角形 + 三角形内均匀重心坐标
+
+void RandomTriangle_{ParameterName}(NiagaraRandInfo RandomInfo, out int Triangle, out float3 BaryCoord)
+{
+	BaryCoord = NiagaraRandomBaryCoord(RandomInfo);
+	Triangle = 0;
+
+	[branch]
+	if ({ParameterName}_NumTriangles > 0)
+	{
+		Triangle = min(int(NiagaraRandomFloat(RandomInfo) * float({ParameterName}_NumTriangles)), {ParameterName}_NumTriangles - 1);
+
+		[branch]
+		if ({ParameterName}_HasUniformSampling != 0)
+		{
+			const float Probability = asfloat({ParameterName}_TriangleSamplerBuffer[Triangle * 2 + 0]);
+			if (NiagaraRandomFloat(RandomInfo) > Probability)
+			{
+				Triangle = int({ParameterName}_TriangleSamplerBuffer[Triangle * 2 + 1]);
+			}
+		}
+	}
+}
+
+//////////////////////////////////////////////////////////////////////////
+// 近触发点采样：在两个触发点半径范围内拒绝采样随机三角面（质心到任一触发点距离 <= 半径）
+// 与 CPU VM 的 RandomTriangleNearPoints 数学保持一致
+
+static const int RuntimeMesh_NearPointMaxAttempts_{ParameterName} = 16;
+
+void RuntimeMesh_TriangleCentroidLocal_{ParameterName}(int Triangle, out float3 Centroid)
+{
+	int Index0, Index1, Index2;
+	GetTriangleIndices_{ParameterName}(Triangle, Index0, Index1, Index2);
+
+	float3 P0, P1, P2;
+	float3 DummyNormal, DummyTangent;
+	GetVertexLocal_{ParameterName}(Index0, P0, DummyNormal, DummyTangent);
+	GetVertexLocal_{ParameterName}(Index1, P1, DummyNormal, DummyTangent);
+	GetVertexLocal_{ParameterName}(Index2, P2, DummyNormal, DummyTangent);
+
+	Centroid = (P0 + P1 + P2) * (1.0f / 3.0f);
+}
+
+/** 单个三角面的距离权重：w = 1 - minDist/Radius（半径外为 0），越靠近触发点越大 */
+float RuntimeMesh_NearPointWeight_{ParameterName}(float3 TriggerPosA, float3 TriggerPosB, float TriggerRadius, int Triangle)
+{
+	// 全局部空间：直接比较局部质心与局部触发点（配合 Local Space 发射器）
+	float3 CentroidLocal;
+	RuntimeMesh_TriangleCentroidLocal_{ParameterName}(Triangle, CentroidLocal);
+
+	const float MinDist = min(distance(CentroidLocal, TriggerPosA), distance(CentroidLocal, TriggerPosB));
+	[branch]
+	if (MinDist > TriggerRadius)
+	{
+		return 0.0f;
+	}
+	return max(1.0f - MinDist / TriggerRadius, 0.0f);
+}
+
+void RandomTriangleNearPoints_{ParameterName}(float3 TriggerPosA, float3 TriggerPosB, float TriggerRadius, bool bDistanceWeighted, NiagaraRandInfo RandomInfo,
+	out bool Valid, out int Triangle, out float3 BaryCoord, out float3 Position, out float3 Normal, out float3 Tangent, out float2 UV, out float4 Color)
+{
+	Valid = false;
+	Triangle = -1;
+	BaryCoord = float3(1.0f / 3.0f, 1.0f / 3.0f, 1.0f / 3.0f);
+	Position = float3(0, 0, 0);
+	Normal = float3(0, 0, 1);
+	Tangent = float3(1, 0, 0);
+	UV = float2(0, 0);
+	Color = float4(1, 1, 1, 1);
+
+	[branch]
+	if ({ParameterName}_NumTriangles <= 0 || TriggerRadius <= 0.0f)
+	{
+		return;
+	}
+
+	const float RadiusSq = TriggerRadius * TriggerRadius;
+
+	[branch]
+	if (bDistanceWeighted)
+	{
+		// 加权采样：两遍扫描全部三角面（无固定上限），第一遍求权重总和，第二遍按累计权重命中。
+		// 权重 w = 1 - minDist/Radius，越靠近任一触发点被选中概率越高（线性递减）。
+		float TotalWeight = 0.0f;
+		[loop]
+		for (int T = 0; T < {ParameterName}_NumTriangles; ++T)
+		{
+			TotalWeight += RuntimeMesh_NearPointWeight_{ParameterName}(TriggerPosA, TriggerPosB, TriggerRadius, T);
+		}
+
+		[branch]
+		if (TotalWeight > 1e-5f)
+		{
+			const float Target = NiagaraRandomFloat(RandomInfo) * TotalWeight;
+			float Accum = 0.0f;
+			[loop]
+			for (int T = 0; T < {ParameterName}_NumTriangles; ++T)
+			{
+				Accum += RuntimeMesh_NearPointWeight_{ParameterName}(TriggerPosA, TriggerPosB, TriggerRadius, T);
+				if (Accum >= Target)
+				{
+					Triangle = T;
+					Valid = true;
+					break;
+				}
+			}
+		}
+	}
+	else
+	{
+		[loop]
+		for (int Attempt = 0; Attempt < RuntimeMesh_NearPointMaxAttempts_{ParameterName}; ++Attempt)
+		{
+			BaryCoord = NiagaraRandomBaryCoord(RandomInfo);
+
+			int Candidate = min(int(NiagaraRandomFloat(RandomInfo) * float({ParameterName}_NumTriangles)), {ParameterName}_NumTriangles - 1);
+			[branch]
+			if ({ParameterName}_HasUniformSampling != 0)
+			{
+				const float Probability = asfloat({ParameterName}_TriangleSamplerBuffer[Candidate * 2 + 0]);
+				if (NiagaraRandomFloat(RandomInfo) > Probability)
+				{
+					Candidate = int({ParameterName}_TriangleSamplerBuffer[Candidate * 2 + 1]);
+				}
+			}
+
+			float3 CentroidLocal;
+			RuntimeMesh_TriangleCentroidLocal_{ParameterName}(Candidate, CentroidLocal);
+
+			const float3 ToA = CentroidLocal - TriggerPosA;
+			const float3 ToB = CentroidLocal - TriggerPosB;
+			[branch]
+			if (dot(ToA, ToA) <= RadiusSq || dot(ToB, ToB) <= RadiusSq)
+			{
+				Triangle = Candidate;
+				Valid = true;
+				break;
+			}
+		}
+	}
+
+	[branch]
+	if (Valid && Triangle >= 0)
+	{
+		BaryCoord = NiagaraRandomBaryCoord(RandomInfo);
+		float3 Velocity, Bitangent;
+		GetTriangle_{ParameterName}(Triangle, BaryCoord, Position, Velocity, Normal, Bitangent, Tangent);
+		GetTriangleUV_{ParameterName}(Triangle, BaryCoord, 0, UV);
+		GetTriangleColor_{ParameterName}(Triangle, BaryCoord, Color);
+	}
+}
