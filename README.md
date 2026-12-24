@@ -1,4 +1,1 @@
-安装包获取方式：
-
-百度网盘分享：GS1029-arm64.apk
-链接: https://pan.baidu.com/s/1xQt8rewbheTMmUZztprG0Q?pwd=hhfk 提取码: hhfk
+APK安装包下载链接：https://release-assets.githubusercontent.com/github-production-release-asset/1493703710/1a8545b7-ff7f-4c5f-a592-56d68b8fcb2d?sp=r&sv=2018-11-09&sr=b&spr=https&se=2026-12-24T13%3A58%3A58Z&rscd=attachment%3B+filename%3DGS1029-arm64.apk&rsct=application%2Fvnd.android.package-archive&skoid=96c2d410-5711-43a1-aedd-ab1947aa7ab0&sktid=398a6654-997b-47e9-b12b-9515b896b4de&skt=2026-12-24T12%3A58%3A54Z&ske=2026-12-24T13%3A58%3A58Z&sks=b&skv=2018-11-09&sig=7qGQHOAmiPImcOWliYRCoOMtelezLMO1gXrKGVPp3rM%3D&jwt=eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzI1NiJ9.eyJpc3MiOiJnaXRodWIuY29tIiwiYXVkIjoicmVsZWFzZS1hc3NldHMuZ2l0aHVidXNlcmNvbnRlbnQuY29tIiwia2V5Ijoia2V5MSIsImV4cCI6MTc5ODEyMTIzMSwibmJmIjoxNzk4MTE3NjMxLCJwYXRoIjoicmVsZWFzZWFzc2V0cHJvZHVjdGlvbi5ibG9iLmNvcmUud2luZG93cy5uZXQifQ.KNFL4ZmZNIi7XeABMGGNr1lWwsu62FvTFMjQ-hmvA1Y&response-content-disposition=attachment%3B%20filename%3DGS1029-arm64.apk&response-content-type=application%2Fvnd.android.package-archive
